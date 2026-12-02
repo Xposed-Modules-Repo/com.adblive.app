@@ -1,5 +1,6 @@
 package com.adblive.app
 
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -23,8 +24,14 @@ class WirelessAdbTileService : TileService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** onStartListening 节流：系统每次下拉/磁贴可见都会回调，避免短时间内重复起 su。 */
+    @Volatile private var lastListenMs = 0L
+
     override fun onStartListening() {
         super.onStartListening()
+        val now = System.currentTimeMillis()
+        if (now - lastListenMs < LISTEN_THROTTLE_MS) return
+        lastListenMs = now
         worker.execute { updateTileState() }
     }
 
@@ -35,6 +42,8 @@ class WirelessAdbTileService : TileService() {
         worker.execute {
             if (sequence != toggleSequence.get()) return@execute
             toggleAdb(sequence)
+            // 尝试收起下拉控制中心（原生无官方 API，部分 ROM 会拦截，不保证生效）
+            runCatching { sendBroadcast(Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS")) }
         }
     }
 
@@ -133,24 +142,46 @@ class WirelessAdbTileService : TileService() {
     private fun readAdbState(root: Boolean, hasPermission: Boolean): AdbState {
         if (!root && !hasPermission) return AdbState.UNKNOWN
 
-        val wifiResult = if (hasPermission) {
-            readSecureAdb()
+        var wifi: String?
+        var port: String? = null
+
+        if (hasPermission) {
+            // 有 secure 权限：wifi 走自己 uid 读，不起 su；root 时端口再单独读一次
+            val wifiResult = readSecureAdb()
+            if (!wifiResult.isSuccess()) return AdbState.UNKNOWN
+            wifi = wifiResult.scalar()
+            if (!root) {
+                return when (wifi) {
+                    "1" -> AdbState.ON
+                    "0" -> AdbState.OFF
+                    else -> AdbState.INCONSISTENT
+                }
+            }
+            val portResult = ShellUtils.executeSu("getprop service.adb.tcp.port")
+            if (!portResult.isSuccess()) return AdbState.UNKNOWN
+            port = portResult.scalar()
         } else {
-            ShellUtils.executeSu("settings get global adb_wifi_enabled")
-        }
-        if (!wifiResult.isSuccess()) return AdbState.UNKNOWN
-        val wifi = wifiResult.scalar()
-        if (!root || !hasPermission) {
-            return when (wifi) {
-                "1" -> AdbState.ON
-                "0" -> AdbState.OFF
-                else -> AdbState.INCONSISTENT
+            // 无 secure 权限：wifi 开关和端口合并到同一条 su 里读取，避免起两个 su 进程
+            val merged = ShellUtils.executeSu(
+                "settings get global adb_wifi_enabled; getprop service.adb.tcp.port"
+            )
+            if (!merged.isSuccess()) return AdbState.UNKNOWN
+            val lines = merged.output.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("libc:", ignoreCase = true) &&
+                        !it.contains("Access denied finding property", ignoreCase = true) }
+                .toList()
+            wifi = lines.getOrNull(0)?.split(Regex("\\s+"))?.lastOrNull()
+            port = lines.getOrNull(1)?.split(Regex("\\s+"))?.lastOrNull()
+            if (!root) {
+                return when (wifi) {
+                    "1" -> AdbState.ON
+                    "0" -> AdbState.OFF
+                    else -> AdbState.INCONSISTENT
+                }
             }
         }
 
-        val portResult = ShellUtils.executeSu("getprop service.adb.tcp.port")
-        if (!portResult.isSuccess()) return AdbState.UNKNOWN
-        val port = portResult.scalar()
         return when {
             wifi == "1" && port == "5555" -> AdbState.ON
             wifi == "0" && port == "0" -> AdbState.OFF
@@ -206,6 +237,7 @@ class WirelessAdbTileService : TileService() {
 
     private companion object {
         const val READBACK_DELAY_MS = 1_000L
+        const val LISTEN_THROTTLE_MS = 2_000L
         val worker = Executors.newSingleThreadExecutor()
         val toggleSequence = AtomicInteger(0)
     }

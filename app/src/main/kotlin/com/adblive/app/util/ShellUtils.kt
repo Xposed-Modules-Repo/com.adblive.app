@@ -66,9 +66,24 @@ object ShellUtils {
         } catch (_: Exception) { null }
     }
 
+    @Volatile private var rootCache: Boolean? = null
+    @Volatile private var rootCacheAtMs = 0L
+    private const val ROOT_CACHE_TTL_MS = 10_000L
+
     fun probeRoot(): Boolean {
+        val cached = rootCache
+        val now = System.currentTimeMillis()
+        if (cached != null && now - rootCacheAtMs < ROOT_CACHE_TTL_MS) return cached
         val r = executeSu("id")
-        return r.isSuccess() && r.output.contains("uid=0")
+        val ok = r.isSuccess() && r.output.contains("uid=0")
+        rootCache = ok
+        rootCacheAtMs = now
+        return ok
+    }
+
+    /** 授权/撤销 root 状态后调用，强制下次重新探测。 */
+    fun invalidateRootCache() {
+        rootCache = null
     }
 
     fun suHidden(): Boolean {
