@@ -14,6 +14,7 @@
 
 ## 贡献鸣谢
 
+* [@qzhengpyuan](https://github.com/qzhengpyuan)：贡献来源限制白名单、防自锁保护与 60 秒自动回滚设计（[PR #5](https://github.com/pangziqiang/adblive/pull/5)）。
 * [@StriveMario](https://github.com/StriveMario)：修复部分厂商 libc 告警污染 shell 输出导致无线 ADB 开关显示错误的问题（[PR #3](https://github.com/pangziqiang/adblive/pull/3)）。
 * [@gjk0510](https://github.com/gjk0510)（净沙）：贡献无线 ADB 快捷磁贴与系统开发者选项入口（[PR #1](https://github.com/Xposed-Modules-Repo/com.adblive.app/pull/1)）。
 

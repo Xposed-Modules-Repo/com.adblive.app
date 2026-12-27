@@ -29,3 +29,8 @@ keystore.properties
 AGENTS.md
 TODO.md
 docs/
+
+
+# 本地测试/工具产物（截图、UI dump、构建日志、临时 APK、浏览器日志）
+.workbuddy/
+.playwright-mcp/
