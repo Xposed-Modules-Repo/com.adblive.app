@@ -20,7 +20,30 @@ object AdbGuardManager {
     private const val CLEANER_B64_TMP = "/data/local/tmp/adblive_cleaner.b64.tmp"
     private const val CLEANER_VERSION_FILE = "/data/local/tmp/adblive_cleaner.ver"
     /** 脚本实现变更时递增：旧版本进程还活着也要重新部署 */
-    private const val CLEANER_VERSION = "4"
+    private const val CLEANER_VERSION = "6"
+    private const val SCRIPT_VERSION = "6"
+    private const val ALLOW_FILE = "/data/adb/adblive_allow_sources"
+    private const val ALLOW_PREV = "/data/adb/adblive_allow_sources.prev"
+    private const val ALLOW_PENDING = "/data/adb/adblive_allow_pending"
+    private const val ALLOW_CHAIN = "adblive_src"
+    private const val ALLOW_STATE = "/data/local/tmp/adblive_allow.applied"
+    private const val ALLOW_STATUS = "/data/local/tmp/adblive_allow.status"
+    private const val ALLOW_LOCK = "/data/local/tmp/adblive_allow.lock"
+    const val ALLOW_ROLLBACK_SECONDS = 60
+
+    data class AllowStatus(
+        val active: Boolean,
+        val partial: Boolean,
+        val v4: Boolean,
+        val v4Count: Int,
+        val v6: Boolean,
+        val v6Count: Int,
+        val reason: String,
+        val pending: Boolean,
+        val configured: Boolean
+    )
+
+    data class AllowFile(val exists: Boolean, val content: String)
 
     private const val STATE_CACHE_TTL_MS = 10_000L
     @Volatile private var cachedRunning: Boolean? = null
@@ -37,6 +60,196 @@ object AdbGuardManager {
             .putBoolean("guard_enabled", enabled)
             .putBoolean(KEY_USER_DISABLED, !enabled)
             .apply()
+    }
+
+    fun isAllowEnabled(context: Context): Boolean {
+        return context.getSharedPreferences("adblive_guard", Context.MODE_PRIVATE)
+            .getBoolean("allow_enabled", false)
+    }
+
+    fun getAllowSources(context: Context): String {
+        return context.getSharedPreferences("adblive_guard", Context.MODE_PRIVATE)
+            .getString("allow_sources", "") ?: ""
+    }
+
+    fun saveAllowConfig(context: Context, enabled: Boolean, sources: String) {
+        context.getSharedPreferences("adblive_guard", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("allow_enabled", enabled)
+            .putString("allow_sources", sources)
+            .apply()
+    }
+
+    /** 在 ALLOW_LOCK 保护下原子写入白名单并建立/保留 60 秒租约；成功输出 OK。 */
+    fun writeAllowSourcesWithRollback(sources: String): Boolean {
+        val b64 = Base64.encodeToString(sources.toByteArray(), Base64.NO_WRAP)
+        val cmd = "if test -f " + SCRIPT_PATH + "; then sh " + SCRIPT_PATH + " write-pending '" + b64 + "'; else echo FAIL; fi"
+        val r = ShellUtils.executeSu(cmd, 8000)
+        return r.output.lineSequence().any { it.trim() == "OK" }
+    }
+
+    /** 确认保留当前白名单（取消自动回滚）。 */
+    fun confirmAllowSources(): Boolean {
+        val r = ShellUtils.executeSu(
+            "if test -f " + SCRIPT_PATH + "; then " +
+            "if [ -f " + ALLOW_PENDING + " ]; then rm -f " + ALLOW_PENDING + " " + ALLOW_PREV + "; fi; " +
+            "sh " + SCRIPT_PATH + " apply-once && echo DONE; " +
+            "else if [ -f " + ALLOW_PENDING + " ]; then rm -f " + ALLOW_PENDING + " " + ALLOW_PREV + "; fi; echo KEPT; fi",
+            8000
+        )
+        return r.output.lineSequence().any { val t = it.trim(); t == "DONE" || t == "KEPT" }
+    }
+
+    /** 立即恢复上一次白名单；没有上一次配置则关闭来源限制。仅在 pending 仍存在时由脚本持锁恢复。 */
+    fun rollbackAllowSources(): Boolean {
+        val r = ShellUtils.executeSu(
+            "if test -f " + SCRIPT_PATH + "; then sh " + SCRIPT_PATH + " rollback-once; else " +
+            "if [ -f " + ALLOW_PENDING + " ]; then " +
+            "if [ -f " + ALLOW_PREV + " ]; then mv -f " + ALLOW_PREV + " " + ALLOW_FILE + "; else rm -f " + ALLOW_FILE + "; fi; " +
+            "rm -f " + ALLOW_PENDING + " " + ALLOW_PREV + " " + ALLOW_STATE + "; echo ROLLED; " +
+            "else echo NOPENDING; fi; fi",
+            8000
+        )
+        return r.output.lineSequence().any { val t = it.trim(); t == "ROLLED" || t == "NOPENDING" }
+    }
+
+    fun readAllowStatus(): AllowStatus? {
+        val r = ShellUtils.executeSu("cat " + ALLOW_STATUS + " 2>/dev/null", 2500)
+        if (!r.isSuccess() || r.output.isBlank()) return null
+        val map = HashMap<String, String>()
+        for (line in r.output.lineSequence()) {
+            val i = line.indexOf('=')
+            if (i > 0) map[line.substring(0, i).trim()] = line.substring(i + 1).trim()
+        }
+        if (!map.containsKey("active")) return null
+        return AllowStatus(
+            active = map["active"] == "1",
+            partial = map["partial"] == "1",
+            v4 = map["v4"] == "1",
+            v4Count = map["v4_count"]?.toIntOrNull() ?: 0,
+            v6 = map["v6"] == "1",
+            v6Count = map["v6_count"]?.toIntOrNull() ?: 0,
+            reason = map["reason"] ?: "",
+            pending = map["pending"] == "1",
+            configured = map["configured"] == "1"
+        )
+    }
+
+    fun readAllowFile(): AllowFile? {
+        val r = ShellUtils.executeSu(
+            "if [ -f " + ALLOW_FILE + " ]; then echo __FOUND__; cat " + ALLOW_FILE + "; else echo __MISSING__; fi",
+            2500
+        )
+        if (!r.isSuccess()) return null
+        if (r.output.contains("__MISSING__")) return AllowFile(false, "")
+        val idx = r.output.indexOf("__FOUND__")
+        if (idx < 0) return null
+        return AllowFile(true, r.output.substring(idx + "__FOUND__".length).trim())
+    }
+
+    /** 是否还有待确认的新白名单（60 秒回滚保护进行中）；读取失败时保守返回 true，避免误判已结束。 */
+    fun isAllowPending(): Boolean {
+        val r = ShellUtils.executeSu("if [ -f " + ALLOW_PENDING + " ]; then echo yes; else echo no; fi", 2500)
+        val lines = r.output.lineSequence().map { it.trim() }.toList()
+        if (lines.any { it == "no" }) return false
+        return true
+    }
+
+    /** 读取 pending 租约的起始时间（epoch 毫秒）；用于 Activity 重建后恢复倒计时。 */
+    fun readAllowPendingStart(): Long? {
+        val r = ShellUtils.executeSu("cat " + ALLOW_PENDING + " 2>/dev/null", 2500)
+        if (!r.isSuccess()) return null
+        for (line in r.output.lineSequence()) {
+            val t = line.trim()
+            if (t.isNotEmpty() && t.all { it in '0'..'9' }) {
+                val sec = t.toLongOrNull() ?: continue
+                if (sec > 0) return sec * 1000L
+            }
+        }
+        return null
+    }
+
+    /** 读取当前连到固定 ADB 端口的 ADB 客户端来源 IP（/proc/net/tcp 与 tcp6）。 */
+    fun getCurrentAdbClients(port: Int = readCurrentPort()): List<String> {
+        val r = ShellUtils.executeSu("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null", 3000)
+        if (!r.isSuccess()) return emptyList()
+        return parseEstablishedClients(r.output, port)
+    }
+
+    internal fun parseEstablishedClients(output: String, port: Int): List<String> {
+        val result = LinkedHashSet<String>()
+        for (line in output.lineSequence()) {
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size < 4) continue
+            if (!parts[0].endsWith(":")) continue
+            if (!parts[1].contains(':')) continue
+            val localPort = parts[1].substringAfterLast(':').toIntOrNull(16) ?: continue
+            if (localPort != port) continue
+            if (parts[3] != "01") continue
+            val ip = decodeProcAddress(parts[2].substringBeforeLast(':')) ?: continue
+            if (ip != "0.0.0.0" && ip != "::") result.add(ip)
+        }
+        return result.toList()
+    }
+
+    private fun decodeProcAddress(hex: String): String? {
+        return try {
+            if (hex.length == 8) {
+                val b = ByteArray(4)
+                for (i in 0..3) b[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+                b.reverse()
+                java.net.InetAddress.getByAddress(b).hostAddress
+            } else if (hex.length == 32) {
+                val b = ByteArray(16)
+                for (w in 0..3) {
+                    for (i in 0..3) {
+                        val pos = w * 8 + i * 2
+                        b[w * 4 + (3 - i)] = hex.substring(pos, pos + 2).toInt(16).toByte()
+                    }
+                }
+                var mapped = true
+                for (i in 0..9) if (b[i].toInt() != 0) { mapped = false; break }
+                if (mapped && (b[10].toInt() and 0xFF) == 0xFF && (b[11].toInt() and 0xFF) == 0xFF) {
+                    java.net.InetAddress.getByAddress(b.copyOfRange(12, 16)).hostAddress
+                } else {
+                    java.net.InetAddress.getByAddress(b).hostAddress
+                }
+            } else null
+        } catch (_: Exception) { null }
+    }
+
+    /** 让当前运行中的守护立刻按最新白名单重算规则，不等下一个 10s 周期。 */
+    fun applyAllowNow(): Boolean {
+        val r = ShellUtils.executeSu(
+            "if test -f " + SCRIPT_PATH + "; then sh " + SCRIPT_PATH + " apply-once && echo DONE; fi",
+            8000
+        )
+        return r.output.contains("DONE")
+    }
+
+    private fun firewallCleanupCmd(port: Int): String {
+        return "for BIN in iptables ip6tables; do " +
+            "command -v \$BIN >/dev/null 2>&1 || continue; " +
+            "for P in 5555 " + port + "; do " +
+            "while \$BIN -w -D INPUT -p tcp --dport \$P -j " + ALLOW_CHAIN + " 2>/dev/null; do :; done; " +
+            "done; " +
+            "\$BIN -w -F " + ALLOW_CHAIN + " 2>/dev/null; " +
+            "\$BIN -w -X " + ALLOW_CHAIN + " 2>/dev/null; " +
+            "done; rm -f " + ALLOW_FILE + " " + ALLOW_FILE + ".new " + ALLOW_STATE + " " + ALLOW_STATUS + " " + ALLOW_STATUS + ".tmp " + ALLOW_PENDING + " " + ALLOW_PENDING + ".tmp " + ALLOW_PREV + "; " +
+            "rm -rf " + ALLOW_LOCK
+    }
+
+    fun cleanupSourceGuard(port: Int) {
+        ShellUtils.executeSu(firewallCleanupCmd(port), 4000)
+    }
+
+    /** 关闭来源限制：持锁删白名单文件并拆掉防火墙规则。 */
+    fun clearAllowSources(port: Int): Boolean {
+        val r = ShellUtils.executeSu(
+            "if test -f " + SCRIPT_PATH + "; then sh " + SCRIPT_PATH + " clear-allow; else rm -f " + ALLOW_FILE + "; " + firewallCleanupCmd(port) + "; echo CLEARED; fi",
+            8000
+        )
+        return r.output.lineSequence().any { it.trim() == "CLEARED" }
     }
 
     /** Write boot auto-start marker file so the guard knows whether to self-start at boot */
@@ -60,6 +273,23 @@ object AdbGuardManager {
     fun invalidateStateCache() {
         cachedRunning = null
         cachedAtMs = 0L
+    }
+
+    fun isScriptVersionCurrent(): Boolean {
+        val r = ShellUtils.executeSu("grep -q '^ADBLIVE_SCRIPT_VERSION=" + SCRIPT_VERSION + "$' " + SCRIPT_PATH + " 2>/dev/null && echo yes", 2500)
+        return r.isSuccess() && r.output.contains("yes")
+    }
+
+    /** 脚本文件更新后，杀掉旧进程再用新脚本启动，让循环里的新逻辑生效。 */
+    fun restartGuard(context: Context): Boolean {
+        val pid = ShellUtils.executeSu("cat " + PID_FILE + " 2>/dev/null").scalar()
+        val safePid = if (pid.isNotEmpty() && pid.all { it.isDigit() }) pid else ""
+        val cmd = (if (safePid.isNotEmpty()) "kill -9 " + safePid + " 2>/dev/null; " else "") +
+            "pkill -9 -f 'service.d/99_adblive_guard[.]sh' 2>/dev/null; " +
+            "sleep 1; rm -rf /data/local/tmp/adblive_guard.lock " + ALLOW_LOCK + "; exit 0"
+        ShellUtils.executeSu(cmd, 4000)
+        invalidateStateCache()
+        return deployAndStart(context)
     }
 
     fun isGuardRunning(): Boolean {
@@ -138,8 +368,10 @@ object AdbGuardManager {
         "pkill -9 -f '[a]dblive_uninstalled' 2>/dev/null; exit 0"
     )
         invalidateStateCache()
-        // 守护停了，但 App 设的固定端口可能还在，交给一次性清理器兜底（卸载后零残留）
+        // 守护停了：来源限制依赖被动守护的 10s 校准与 60s 回滚，一并停止并清空配置与规则
+        saveAllowConfig(context, false, "")
         val port = ShellUtils.executeSu("getprop service.adb.tcp.port").scalar()
+        cleanupSourceGuard(port.toIntOrNull() ?: 5555)
         if (port == "5555") ensureUninstallCleaner(context) else removeUninstallCleaner()
         return r.isSuccess()
     }

@@ -5,8 +5,8 @@
 name=ADBLive
 package=com.adblive.app
 author=pangziqiang
-description=无线ADB保护 - 主动盾拦截系统关闭无线ADB与杀adbd，被动守护root脚本拉回，卸载零残留。
-version=1.1.5
-versionCode=17
+description=无线ADB保护 - 主动盾拦截系统关闭无线ADB与杀adbd，被动守护root脚本拉回，卸载零残留；可选 5555 来源白名单（60 秒自动回滚）。
+version=1.1.6
+versionCode=18
 minSdk=30
 maxSdk=36

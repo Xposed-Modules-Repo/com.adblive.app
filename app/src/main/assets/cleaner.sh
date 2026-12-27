@@ -63,6 +63,19 @@ if [ "$CUR_PORT" = "$OUR_PORT" ] && [ "$CUR_PORT" = "5555" ]; then
     log -t adblive_cleaner "released fixed port 5555" 2>/dev/null
 fi
 
+# 2.5 清掉来源限制防火墙规则与配置
+for BIN in iptables ip6tables; do
+    command -v "$BIN" >/dev/null 2>&1 || continue
+    for P in 5555 "$OUR_PORT"; do
+        [ -n "$P" ] || continue
+        while $BIN -w -D INPUT -p tcp --dport "$P" -j adblive_src 2>/dev/null; do :; done
+    done
+    $BIN -w -F adblive_src 2>/dev/null
+    $BIN -w -X adblive_src 2>/dev/null
+done
+rm -f /data/local/tmp/adblive_allow.applied /data/local/tmp/adblive_allow.status /data/local/tmp/adblive_allow.status.tmp /data/adb/adblive_allow_sources /data/adb/adblive_allow_sources.new /data/adb/adblive_allow_sources.prev /data/adb/adblive_allow_pending /data/adb/adblive_allow_pending.tmp
+rm -rf /data/local/tmp/adblive_allow.lock
+
 # 3. 还原系统无线调试开关
 #    模块（system_server 里的盾）对"盾是否关闭"有 5s 缓存，刚删掉 armed 文件后
 #    写入仍可能被拦，所以重试到真写进去为止（最多 ~20s）。

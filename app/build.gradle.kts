@@ -11,8 +11,8 @@ android {
         applicationId = "com.adblive.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.1.5"
+        versionCode = 18
+        versionName = "1.1.6"
         // 只保留默认 + 中文 + 英文，砍掉 AppCompat/Material 自带的大量翻译
         resConfigs("zh", "en")
     }

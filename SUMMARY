@@ -1,1 +1,1 @@
-Wireless ADB protection - active Xposed shield blocks disabling wireless ADB / killing adbd, plus a passive root guard watchdog. App toggle = user's will; zero residue on uninstall.
+Wireless ADB protection - active Xposed shield blocks disabling wireless ADB / killing adbd, plus a passive root guard watchdog. Optional source IP allowlist for port 5555 with 60s keep/auto-rollback. App toggle = user's will; zero residue on uninstall.

@@ -364,6 +364,99 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
+                <!-- Source allowlist card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardAllow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    app:cardBackgroundColor="@color/card_bg"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/card_border_off"
+                    app:strokeWidth="1dp">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="8dp">
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
+                            <ImageView
+                                android:id="@+id/icAllow"
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
+                                android:src="@drawable/ic_filter"
+                                android:background="@drawable/bg_icon_circle_off"
+                                android:padding="8dp" />
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/allow_label"
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold"
+                                android:layout_marginStart="12dp" />
+                            <TextView
+                                android:id="@+id/tvAllow"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/status_checking"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="13sp"
+                                android:gravity="end"
+                                android:layout_marginEnd="10dp" />
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swAllow"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:textOn=" "
+                                android:textOff=" "
+                                android:scaleX="0.72"
+                                android:scaleY="0.72"
+                                android:minHeight="0dp"
+                                android:minWidth="0dp"
+                                app:thumbTint="@color/teal"
+                                app:trackTint="@color/text_secondary" />
+                        </LinearLayout>
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/allow_desc"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:layout_marginStart="48dp"
+                            android:layout_marginTop="0dp" />
+                        <TextView
+                            android:id="@+id/tvAllowStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="48dp"
+                            android:layout_marginTop="2dp"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10sp"
+                            android:visibility="gone" />
+                        <TextView
+                            android:id="@+id/btnAllowEdit"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/allow_edit"
+                            android:textColor="@color/teal"
+                            android:textSize="12sp"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="2dp"
+                            android:paddingStart="2dp"
+                            android:paddingEnd="8dp"
+                            android:layout_gravity="end"
+                            android:background="?attr/selectableItemBackground" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
                 <!-- Root card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardRoot"
